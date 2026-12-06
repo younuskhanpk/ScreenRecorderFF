@@ -11,6 +11,12 @@ import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaRecorder
+import android.media.MediaExtractor
+import android.media.MediaMuxer
+import android.media.MediaFormat
+import android.media.MediaCodec
+import java.io.File
+import java.nio.ByteBuffer
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -45,6 +51,10 @@ class ScreenRecorderService : Service() {
         private const val EXTRA_RESULT_DATA = "result_data"
         private const val EXTRA_MAX_EDGE = "max_edge"
         private const val EXTRA_FPS = "fps"
+        private const val EXTRA_AUDIO_MODE = "audio_mode"
+        private const val AUDIO_OFF = 0
+        private const val AUDIO_MIC = 1
+        private const val AUDIO_DEVICE = 2
         private const val PREFS = "lite_recorder_state"
         private const val KEY_RECORDING = "is_recording"
         private const val KEY_START_TIME = "start_time"
@@ -89,6 +99,7 @@ class ScreenRecorderService : Service() {
         }
         val maxEdge = intent?.getIntExtra(EXTRA_MAX_EDGE, 720) ?: 720
         val fps = intent?.getIntExtra(EXTRA_FPS, 30) ?: 30
+        val audioMode = intent?.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_OFF) ?: AUDIO_OFF
 
         if (resultData == null || resultCode == 0) {
             val message = "Screen capture permission was not received. Please try again."
@@ -101,7 +112,7 @@ class ScreenRecorderService : Service() {
         }
 
         recorderThread = Thread {
-            runRecorder(resultCode, resultData, maxEdge, fps)
+            runRecorder(resultCode, resultData, maxEdge, fps, audioMode)
         }.apply {
             name = "ClutchRecEncoder"
             start()
@@ -109,17 +120,28 @@ class ScreenRecorderService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun runRecorder(resultCode: Int, resultData: Intent, targetShortSide: Int, fps: Int) {
+
+    private fun runRecorder(
+        resultCode: Int,
+        resultData: Intent,
+        targetShortSide: Int,
+        fps: Int,
+        audioMode: Int
+    ) {
         var outputUri: Uri? = null
         var fileDescriptor: android.os.ParcelFileDescriptor? = null
         var mediaRecorder: MediaRecorder? = null
         var virtualDisplay: VirtualDisplay? = null
         var localProjection: MediaProjection? = null
+        var playbackAudio: PlaybackAudioCapture? = null
+        var videoTemp: File? = null
+        var audioTemp: File? = null
         var recordingStarted = false
         var captureFailed = false
         var failureMessage = "Recording could not be completed."
         var recordingStartedAt = 0L
         var lastNotificationAt = 0L
+        var audioWarning: String? = null
 
         try {
             val projectionManager =
@@ -127,34 +149,32 @@ class ScreenRecorderService : Service() {
             localProjection = projectionManager.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("Screen capture permission expired")
             projection = localProjection
-
             localProjection.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    stopRequested.set(true)
-                }
+                override fun onStop() { stopRequested.set(true) }
             }, Handler(Looper.getMainLooper()))
 
             val (screenWidth, screenHeight, densityDpi) = screenMetrics()
-
-            // For portrait phones, 720p means 720 pixels across the short side,
-            // not a total long-edge size of only 720 pixels.
             val sourceShortSide = min(screenWidth, screenHeight).coerceAtLeast(2)
             val scale = min(1f, targetShortSide.toFloat() / sourceShortSide.toFloat())
             val videoWidth = even((screenWidth * scale).toInt())
             val videoHeight = even((screenHeight * scale).toInt())
 
-            // Hardware H.264 encoding is used by MediaRecorder. A higher bitrate
-            // reduces blockiness without adding audio capture or a software encoder.
-            val bitrate = when {
-                targetShortSide >= 1080 && fps >= 60 -> 20_000_000
-                targetShortSide >= 1080 -> 14_000_000
-                fps >= 60 -> 10_000_000
-                else -> 7_000_000
+            // Keep bitrate conservative to reduce encoder/GPU pressure while gaming.
+            val bitrate = when (targetShortSide) {
+                540 -> if (fps >= 60) 4_000_000 else 2_800_000
+                720 -> if (fps >= 60) 6_500_000 else 4_500_000
+                else -> if (fps >= 60) 11_000_000 else 7_500_000
             }
 
             outputUri = createOutputUri()
-            fileDescriptor = contentResolver.openFileDescriptor(outputUri, "w")
-                ?: throw IllegalStateException("Could not create the output video")
+            if (audioMode == AUDIO_DEVICE) {
+                val stamp = System.currentTimeMillis()
+                videoTemp = File(cacheDir, "clutchrec_video_$stamp.mp4")
+                audioTemp = File(cacheDir, "clutchrec_audio_$stamp.mp4")
+            } else {
+                fileDescriptor = contentResolver.openFileDescriptor(outputUri, "w")
+                    ?: throw IllegalStateException("Could not create the output video")
+            }
 
             mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(this)
@@ -164,30 +184,44 @@ class ScreenRecorderService : Service() {
             }
 
             mediaRecorder.apply {
+                if (audioMode == AUDIO_MIC) setAudioSource(MediaRecorder.AudioSource.MIC)
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                if (audioMode == AUDIO_MIC) {
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioSamplingRate(44100)
+                    setAudioEncodingBitRate(96000)
+                    setAudioChannels(1)
+                }
                 setVideoSize(videoWidth, videoHeight)
                 setVideoFrameRate(fps)
                 setVideoEncodingBitRate(bitrate)
-                setOutputFile(fileDescriptor!!.fileDescriptor)
+                if (audioMode == AUDIO_DEVICE) setOutputFile(videoTemp!!.absolutePath)
+                else setOutputFile(fileDescriptor!!.fileDescriptor)
                 prepare()
             }
 
             virtualDisplay = localProjection.createVirtualDisplay(
-                "ClutchRecScreen",
-                videoWidth,
-                videoHeight,
-                densityDpi,
+                "ClutchRecScreen", videoWidth, videoHeight, densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                mediaRecorder.surface,
-                null,
-                null
+                mediaRecorder.surface, null, null
             ) ?: throw IllegalStateException("Could not create the virtual screen")
 
             mediaRecorder.start()
             recordingStarted = true
             recordingStartedAt = System.currentTimeMillis()
+
+            if (audioMode == AUDIO_DEVICE) {
+                try {
+                    playbackAudio = PlaybackAudioCapture(localProjection, audioTemp!!)
+                    playbackAudio!!.start()
+                } catch (e: Exception) {
+                    try { playbackAudio?.stop() } catch (_: Exception) {}
+                    playbackAudio = null
+                    audioWarning = "This game/device may block internal audio capture; video will still be saved."
+                }
+            }
 
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean(KEY_RECORDING, true)
@@ -195,22 +229,21 @@ class ScreenRecorderService : Service() {
                 .putString(KEY_LAST_STATUS, "Ready when you are")
                 .apply()
 
-            val startedMessage = "● REC  •  ${formatDuration(0L)}  •  ${targetShortSide}p / ${fps} FPS"
-            updateRecordingNotification(startedMessage)
+            val audioLabel = when (audioMode) {
+                AUDIO_MIC -> " • MIC"
+                AUDIO_DEVICE -> " • GAME AUDIO"
+                else -> ""
+            }
+            updateRecordingNotification(
+                "● REC  •  ${formatDuration(0L)}  •  ${targetShortSide}p / ${fps} FPS$audioLabel"
+            )
             sendStatus(
-                ACTION_RECORDING_STARTED,
-                true,
-                "ClutchRec is recording at ${targetShortSide}p / ${fps} FPS."
+                ACTION_RECORDING_STARTED, true,
+                "ClutchRec is recording at ${targetShortSide}p / ${fps} FPS$audioLabel."
             )
 
-            // Keep the service responsive but do not spin a busy loop.
             while (!stopRequested.get()) {
-                try {
-                    Thread.sleep(500L)
-                } catch (_: InterruptedException) {
-                    break
-                }
-
+                try { Thread.sleep(750L) } catch (_: InterruptedException) { break }
                 val now = System.currentTimeMillis()
                 if (now - lastNotificationAt >= 5000L) {
                     updateRecordingNotification(
@@ -221,39 +254,52 @@ class ScreenRecorderService : Service() {
             }
         } catch (e: Exception) {
             captureFailed = true
-            failureMessage = e.localizedMessage ?: "Please try again with 720p / 30 FPS."
+            failureMessage = e.localizedMessage ?: "Please try again with 540p / 30 FPS."
             updateRecordingNotification("ClutchRec error: $failureMessage")
         } finally {
             try { virtualDisplay?.release() } catch (_: Exception) {}
-
             if (recordingStarted) {
-                try {
-                    mediaRecorder?.stop()
-                } catch (_: RuntimeException) {
+                try { mediaRecorder?.stop() } catch (_: RuntimeException) {
                     captureFailed = true
-                    failureMessage =
-                        "The video could not be finalized. Try 720p / 30 FPS and record a shorter clip."
+                    failureMessage = "Video could not be finalized. Try 540p / 30 FPS and turn audio off."
                 }
             }
-
             try { mediaRecorder?.reset() } catch (_: Exception) {}
             try { mediaRecorder?.release() } catch (_: Exception) {}
+            if (audioMode == AUDIO_DEVICE) try { playbackAudio?.stop() } catch (_: Exception) {}
             try { fileDescriptor?.close() } catch (_: Exception) {}
             try { localProjection?.stop() } catch (_: Exception) {}
             projection = null
 
-            val duration = if (recordingStartedAt > 0L) {
-                (System.currentTimeMillis() - recordingStartedAt).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val succeeded = recordingStarted && !captureFailed
-            val finalMessage = if (succeeded) {
-                "Your video is saved in Gallery → Movies → ClutchRec."
-            } else {
-                failureMessage
+            val duration = if (recordingStartedAt > 0L)
+                (System.currentTimeMillis() - recordingStartedAt).coerceAtLeast(0L) else 0L
+            var succeeded = recordingStarted && !captureFailed
+            var finalMessage = if (succeeded)
+                "Your video is saved in Gallery → Movies → ClutchRec." else failureMessage
+
+            if (succeeded && audioMode == AUDIO_DEVICE && outputUri != null && videoTemp != null) {
+                val audioAvailable = playbackAudio?.hasAudioSamples == true && audioTemp?.exists() == true
+                try {
+                    if (audioAvailable) muxVideoAndAudio(videoTemp, audioTemp!!, outputUri!!)
+                    else {
+                        copyVideoToUri(videoTemp, outputUri!!)
+                        audioWarning = audioWarning
+                            ?: "This game/device did not provide capturable playback audio; video was saved without sound."
+                    }
+                    if (audioWarning != null) finalMessage += "\n$audioWarning"
+                } catch (_: Exception) {
+                    try {
+                        copyVideoToUri(videoTemp, outputUri!!)
+                        finalMessage += "\nGame audio could not be added; video was saved without audio."
+                    } catch (copyError: Exception) {
+                        succeeded = false
+                        finalMessage = copyError.localizedMessage ?: "Could not save the video."
+                    }
+                }
             }
 
+            try { videoTemp?.delete() } catch (_: Exception) {}
+            try { audioTemp?.delete() } catch (_: Exception) {}
             if (outputUri != null) {
                 try {
                     if (succeeded) {
@@ -261,22 +307,91 @@ class ScreenRecorderService : Service() {
                             put(MediaStore.Video.Media.IS_PENDING, 0)
                         }
                         contentResolver.update(outputUri, values, null, null)
-                    } else {
-                        contentResolver.delete(outputUri, null, null)
-                    }
+                    } else contentResolver.delete(outputUri, null, null)
                 } catch (_: Exception) {}
             }
 
             saveStoppedState(duration, if (succeeded) "Video saved!" else "Recording stopped")
             stopForeground(STOP_FOREGROUND_REMOVE)
-
-            if (recordingStarted) {
-                sendStatus(ACTION_RECORDING_STOPPED, succeeded, finalMessage)
-            } else {
-                sendStatus(ACTION_RECORDING_FAILED, false, finalMessage)
-            }
+            if (recordingStarted) sendStatus(ACTION_RECORDING_STOPPED, succeeded, finalMessage)
+            else sendStatus(ACTION_RECORDING_FAILED, false, finalMessage)
             showFinishedNotification(succeeded, duration, finalMessage)
             stopSelf()
+        }
+    }
+
+    private fun copyVideoToUri(source: File, destination: Uri) {
+        source.inputStream().use { input ->
+            val output = contentResolver.openOutputStream(destination, "w")
+                ?: throw IllegalStateException("Could not open video storage.")
+            output.use { input.copyTo(it) }
+        }
+    }
+
+    private fun muxVideoAndAudio(videoFile: File, audioFile: File, destination: Uri) {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        val descriptor = contentResolver.openFileDescriptor(destination, "w")
+            ?: throw IllegalStateException("Could not open the final video file.")
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+            muxer = MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            var videoTrack = -1
+            for (i in 0 until videoExtractor.trackCount) {
+                val format = videoExtractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                    videoTrack = muxer.addTrack(format)
+                    videoExtractor.selectTrack(i)
+                    break
+                }
+            }
+            if (videoTrack < 0) throw IllegalStateException("Recorded video track is missing.")
+
+            var audioTrack = -1
+            for (i in 0 until audioExtractor.trackCount) {
+                val format = audioExtractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    audioTrack = muxer.addTrack(format)
+                    audioExtractor.selectTrack(i)
+                    break
+                }
+            }
+            if (audioTrack < 0) throw IllegalStateException("Game-audio track is missing.")
+
+            muxer.start()
+            muxerStarted = true
+            copyExtractorSamples(videoExtractor, muxer, videoTrack)
+            copyExtractorSamples(audioExtractor, muxer, audioTrack)
+            muxer.stop()
+            muxerStarted = false
+        } finally {
+            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
+            try { descriptor.close() } catch (_: Exception) {}
+            try { videoExtractor.release() } catch (_: Exception) {}
+            try { audioExtractor.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun copyExtractorSamples(extractor: MediaExtractor, muxer: MediaMuxer, track: Int) {
+        var buffer = ByteBuffer.allocate(2 * 1024 * 1024)
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            val required = extractor.sampleSize
+            if (required < 0L) break
+            if (required > buffer.capacity().toLong()) buffer = ByteBuffer.allocate(required.toInt() + 1024)
+            buffer.clear()
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) break
+            info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+            buffer.position(0)
+            buffer.limit(size)
+            muxer.writeSampleData(track, buffer, info)
+            extractor.advance()
         }
     }
 
