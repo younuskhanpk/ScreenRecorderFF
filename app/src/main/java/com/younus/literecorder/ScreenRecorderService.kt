@@ -79,8 +79,16 @@ class ScreenRecorderService : Service() {
         stopRequested.set(false)
         createNotificationChannels()
 
+        val audioMode = intent?.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_OFF) ?: AUDIO_OFF
         val foregroundNotification = buildRecordingNotification("Preparing ClutchRec…")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && audioMode == AUDIO_MIC) {
+            startForeground(
+                NOTIFICATION_ID,
+                foregroundNotification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
                 foregroundNotification,
@@ -99,7 +107,6 @@ class ScreenRecorderService : Service() {
         }
         val maxEdge = intent?.getIntExtra(EXTRA_MAX_EDGE, 720) ?: 720
         val fps = intent?.getIntExtra(EXTRA_FPS, 30) ?: 30
-        val audioMode = intent?.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_OFF) ?: AUDIO_OFF
 
         if (resultData == null || resultCode == 0) {
             val message = "Screen capture permission was not received. Please try again."
