@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         }
         brand.addView(logo, LinearLayout.LayoutParams(dp(48), dp(48)))
         val brandText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        brandText.addView(text("LITE RECORDER", 22f, 0xFFFFFFFF.toInt(), true))
+        brandText.addView(text("CLUTCHREC", 22f, 0xFFFFFFFF.toInt(), true))
         brandText.addView(text("GAMEPLAY SCREEN CAPTURE", 10f, 0xFF8295A4.toInt(), true).apply {
             letterSpacing = 0.12f; setPadding(0, dp(3), 0, 0)
         })
@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         space(liveCard, 17)
         headline = text("Ready when you are", 20f, 0xFFFFFFFF.toInt(), true)
         liveCard.addView(headline)
-        detail = text("Recording is currently off. Choose your quality below.", 12f, 0xFF9EADB9.toInt()).apply {
+        detail = text("Recording is currently off. 720p / 30 FPS is the smooth preset.", 12f, 0xFF9EADB9.toInt()).apply {
             setPadding(0, dp(5), 0, 0)
         }
         liveCard.addView(detail)
@@ -147,14 +147,14 @@ class MainActivity : Activity() {
         space(page, 9)
         val settings = card()
         settings.addView(text("Video quality", 14f, 0xFFFFFFFF.toInt(), true))
-        settings.addView(text("720p is recommended for lighter recording.", 11f, 0xFF8FA2B1.toInt()).apply {
+        settings.addView(text("720p is tuned for a balance of clarity and smooth gameplay.", 11f, 0xFF8FA2B1.toInt()).apply {
             setPadding(0, dp(3), 0, dp(9))
         })
         quality = spinner(listOf("720p  •  Recommended", "1080p  •  HD"))
         settings.addView(quality, fullWidth(48))
         space(settings, 15)
         settings.addView(text("Frame rate", 14f, 0xFFFFFFFF.toInt(), true))
-        settings.addView(text("60 FPS uses more phone resources.", 11f, 0xFF8FA2B1.toInt()).apply {
+        settings.addView(text("60 FPS looks smoother but can add more load.", 11f, 0xFF8FA2B1.toInt()).apply {
             setPadding(0, dp(3), 0, dp(9))
         })
         frameRate = spinner(listOf("30 FPS  •  Recommended", "60 FPS  •  Smoother"))
@@ -177,15 +177,15 @@ class MainActivity : Activity() {
 
         val saveCard = card()
         saveCard.addView(text("WHERE ARE MY VIDEOS?", 11f, 0xFF43D391.toInt(), true))
-        saveCard.addView(text("Gallery  →  Movies  →  LiteRecorder", 14f, 0xFFFFFFFF.toInt(), true).apply {
+        saveCard.addView(text("Gallery  →  Movies  →  ClutchRec", 14f, 0xFFFFFFFF.toInt(), true).apply {
             setPadding(0, dp(7), 0, 0)
         })
-        saveCard.addView(text("This version records screen video only. Game audio and microphone audio are not included. Screen recording can still use some phone resources.", 11f, 0xFF9EADB9.toInt()).apply {
+        saveCard.addView(text("Video-only recording keeps the encoder workload lower. Game audio and microphone audio are not included. Screen recording can still use some phone resources.", 11f, 0xFF9EADB9.toInt()).apply {
             setPadding(0, dp(10), 0, 0)
         })
         page.addView(saveCard)
         space(page, 18)
-        page.addView(text("Lighter gameplay recording  •  Lite Recorder", 10f, 0xFF617381.toInt()).apply {
+        page.addView(text("Optimized gameplay capture  •  ClutchRec", 10f, 0xFF617381.toInt()).apply {
             gravity = Gravity.CENTER
         })
 
@@ -311,7 +311,7 @@ class MainActivity : Activity() {
             status.background = shape(0xFF153428.toInt(), 25)
             headline.text = lastStatus ?: "Ready when you are"
             detail.text = if (lastDuration > 0L) "Last recording length: ${formatDuration(lastDuration)}"
-                else "Recording is currently off. Choose your quality below."
+                else "Recording is currently off. 720p / 30 FPS is the smooth preset."
             timer.text = if (lastDuration > 0L) formatDuration(lastDuration) else "00:00:00"
         }
         start.isEnabled = !recording
