@@ -247,7 +247,11 @@ class MainActivity : Activity() {
 
     private fun confirmStart() {
         if (isRecording()) return
-        val resolution = if (quality.selectedItemPosition == 1) "1080p" else "720p"
+        val resolution = when (quality.selectedItemPosition) {
+            0 -> "540p"
+            2 -> "1080p"
+            else -> "720p"
+        }
         val fps = if (frameRate.selectedItemPosition == 1) "60 FPS" else "30 FPS"
         val audio = when (audioSource.selectedItemPosition) {
             1 -> "Microphone"
@@ -256,7 +260,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Start screen recording?")
-            .setMessage("Quality: $resolution\nFrame rate: $fps\n\nAndroid will ask permission to capture your screen. Recording begins after you allow it.")
+            .setMessage("Quality: $resolution\nFrame rate: $fps\nAudio: $audio\n\nAndroid will ask for required permissions before recording starts.")
             .setNegativeButton("CANCEL", null)
             .setPositiveButton("START") { _, _ -> requestCapturePermission() }
             .show()
@@ -269,7 +273,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Stop recording?")
-            .setMessage("The video will be finalized and saved to Gallery → Movies → LiteRecorder.")
+            .setMessage("The video will be finalized and saved to Gallery → Movies → ClutchRec.")
             .setNegativeButton("KEEP RECORDING", null)
             .setPositiveButton("STOP & SAVE") { _, _ ->
                 startService(Intent(this, ScreenRecorderService::class.java).apply {
@@ -324,24 +328,6 @@ class MainActivity : Activity() {
             }
             launchCapturePermission()
             return
-        }
-        if (requestCode != REQUEST_NOTIFICATIONS) return
-        if (grantResults.isNotEmpty() &&
-            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            launchCapturePermission()
-        } else {
-            AlertDialog.Builder(this)
-                .setTitle("Notifications are needed")
-                .setMessage("Android is hiding the recording notification and Stop button because notification access is off. Allow notifications for ClutchRec in App Settings, then start recording again.")
-                .setNegativeButton("LATER", null)
-                .setPositiveButton("OPEN SETTINGS") { _, _ ->
-                    startActivity(
-                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                            .setData(Uri.parse("package:$packageName"))
-                    )
-                }
-                .show()
         }
     }
 
