@@ -28,6 +28,7 @@ import java.util.Locale
 class MainActivity : Activity() {
     private lateinit var quality: Spinner
     private lateinit var frameRate: Spinner
+    private lateinit var audioSource: Spinner
     private lateinit var status: TextView
     private lateinit var headline: TextView
     private lateinit var detail: TextView
@@ -40,10 +41,12 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAPTURE = 4101
         private const val REQUEST_NOTIFICATIONS = 4102
+        private const val REQUEST_AUDIO = 4103
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
         private const val EXTRA_MAX_EDGE = "max_edge"
         private const val EXTRA_FPS = "fps"
+        private const val EXTRA_AUDIO_MODE = "audio_mode"
         private const val PREFS = "lite_recorder_state"
         private const val KEY_RECORDING = "is_recording"
         private const val KEY_START_TIME = "start_time"
@@ -152,7 +155,8 @@ class MainActivity : Activity() {
         settings.addView(text("720p is tuned for a balance of clarity and smooth gameplay.", 11f, 0xFF8FA2B1.toInt()).apply {
             setPadding(0, dp(3), 0, dp(9))
         })
-        quality = spinner(listOf("720p  •  Recommended", "1080p  •  HD"))
+        quality = spinner(listOf("540p  •  Smoothest", "720p  •  Balanced", "1080p  •  HD"))
+        quality.setSelection(1)
         settings.addView(quality, fullWidth(48))
         space(settings, 15)
         settings.addView(text("Frame rate", 14f, 0xFFFFFFFF.toInt(), true))
@@ -161,6 +165,17 @@ class MainActivity : Activity() {
         })
         frameRate = spinner(listOf("30 FPS  •  Recommended", "60 FPS  •  Smoother"))
         settings.addView(frameRate, fullWidth(48))
+        space(settings, 15)
+        settings.addView(text("Audio source", 14f, 0xFFFFFFFF.toInt(), true))
+        settings.addView(text("Off gives the lowest load. Game audio works only when Android/the game allows playback capture.", 11f, 0xFF8FA2B1.toInt()).apply {
+            setPadding(0, dp(3), 0, dp(9))
+        })
+        audioSource = spinner(listOf(
+            "Off  •  Lowest lag",
+            "Microphone",
+            "Game / device sound  •  Android 10+"
+        ))
+        settings.addView(audioSource, fullWidth(48))
         page.addView(settings)
         space(page, 20)
 
@@ -182,7 +197,7 @@ class MainActivity : Activity() {
         saveCard.addView(text("Gallery  →  Movies  →  ClutchRec", 14f, 0xFFFFFFFF.toInt(), true).apply {
             setPadding(0, dp(7), 0, 0)
         })
-        saveCard.addView(text("Video-only recording keeps the encoder workload lower. Game audio and microphone audio are not included. Screen recording can still use some phone resources.", 11f, 0xFF9EADB9.toInt()).apply {
+        saveCard.addView(text("Choose Off for the smoothest gameplay, Microphone for your voice, or Game / device sound for eligible app playback. Audio capture can add some extra load.", 11f, 0xFF9EADB9.toInt()).apply {
             setPadding(0, dp(10), 0, 0)
         })
         page.addView(saveCard)
@@ -234,6 +249,11 @@ class MainActivity : Activity() {
         if (isRecording()) return
         val resolution = if (quality.selectedItemPosition == 1) "1080p" else "720p"
         val fps = if (frameRate.selectedItemPosition == 1) "60 FPS" else "30 FPS"
+        val audio = when (audioSource.selectedItemPosition) {
+            1 -> "Microphone"
+            2 -> "Game / device sound"
+            else -> "Off (lowest load)"
+        }
         AlertDialog.Builder(this)
             .setTitle("Start screen recording?")
             .setMessage("Quality: $resolution\nFrame rate: $fps\n\nAndroid will ask permission to capture your screen. Recording begins after you allow it.")
@@ -260,6 +280,12 @@ class MainActivity : Activity() {
     }
 
     private fun requestCapturePermission() {
+        if (audioSource.selectedItemPosition != 0 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            return
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -284,6 +310,21 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUDIO) {
+            if (grantResults.isEmpty() || grantResults[0] != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                audioSource.setSelection(0)
+                Toast.makeText(this, "Audio permission denied. Recording without sound.", Toast.LENGTH_LONG).show()
+            }
+            requestCapturePermission()
+            return
+        }
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (grantResults.isEmpty() || grantResults[0] != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "Notifications are off. Recording controls may not appear in the shade.", Toast.LENGTH_LONG).show()
+            }
+            launchCapturePermission()
+            return
+        }
         if (requestCode != REQUEST_NOTIFICATIONS) return
         if (grantResults.isNotEmpty() &&
             grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -314,13 +355,19 @@ class MainActivity : Activity() {
                 .setPositiveButton("OK", null).show()
             return
         }
-        val edge = if (quality.selectedItemPosition == 1) 1080 else 720
+        val edge = when (quality.selectedItemPosition) {
+            0 -> 540
+            2 -> 1080
+            else -> 720
+        }
         val fps = if (frameRate.selectedItemPosition == 1) 60 else 30
+        val audioMode = audioSource.selectedItemPosition
         val serviceIntent = Intent(this, ScreenRecorderService::class.java).apply {
             putExtra(EXTRA_RESULT_CODE, resultCode)
             putExtra(EXTRA_RESULT_DATA, data)
             putExtra(EXTRA_MAX_EDGE, edge)
             putExtra(EXTRA_FPS, fps)
+            putExtra(EXTRA_AUDIO_MODE, audioMode)
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
