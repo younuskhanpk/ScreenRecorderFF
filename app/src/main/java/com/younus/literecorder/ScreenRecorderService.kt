@@ -380,13 +380,22 @@ class ScreenRecorderService : Service() {
             Notification.Builder(this)
         }
 
+        val startedAt = getSharedPreferences(PREFS, MODE_PRIVATE)
+            .getLong(KEY_START_TIME, 0L)
+
         return builder
-            .setContentTitle("ClutchRec")
+            .setContentTitle("🔴 ClutchRec • Recording")
             .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText("$message\\nTap Stop to finish and save your video."))
             .setContentIntent(openPending)
             .setSmallIcon(android.R.drawable.presence_video_online)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setWhen(if (startedAt > 0L) startedAt else System.currentTimeMillis())
+            .setUsesChronometer(startedAt > 0L)
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+            .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_media_pause, "STOP RECORDING", stopPending)
             .build()
     }
 
