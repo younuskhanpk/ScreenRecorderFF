@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_CAPTURE = 4101
+        private const val REQUEST_NOTIFICATIONS = 4102
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
         private const val EXTRA_MAX_EDGE = "max_edge"
@@ -258,8 +260,48 @@ class MainActivity : Activity() {
     }
 
     private fun requestCapturePermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATIONS
+            )
+            return
+        }
+        launchCapturePermission()
+    }
+
+    private fun launchCapturePermission() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE)
+    }
+
+    @Deprecated("Permission callback for notification access")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        if (grantResults.isNotEmpty() &&
+            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            launchCapturePermission()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("Notifications are needed")
+                .setMessage("Android is hiding the recording notification and Stop button because notification access is off. Allow notifications for ClutchRec in App Settings, then start recording again.")
+                .setNegativeButton("LATER", null)
+                .setPositiveButton("OPEN SETTINGS") { _, _ ->
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.parse("package:$packageName"))
+                    )
+                }
+                .show()
+        }
     }
 
     @Deprecated("Used for compatibility with the MediaProjection result flow")
